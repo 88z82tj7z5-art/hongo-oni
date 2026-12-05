@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0a0b0e">
+<title>本郷・見えない鬼</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 深夜のキャンパスで背後に何かいる緊張感。短く、命令口調のアナウンス
+   IDEA: 夜の本郷の地図そのものが盤面。鬼は赤、自分は淡青、目的地は銀杏の黄
+   PICTURE: 全画面の暗い地図。見えるのは自分と目的地だけ、鬼は公開時のみ
+   COLOUR/TYPE: 墨黒の地、赤門の赤、東大の淡青、銀杏の黄。Dela Gothic One + Noto Sans JP
+   LAYOUT: 上にタイマーと状態、下に解読とミッションのカード。片手親指で届く位置にボタン */
+:root{color-scheme:dark;--bg:#0a0b0e;--panel:rgba(13,15,19,.9);--line:rgba(255,255,255,.12);--ink:#eef1f4;--mute:#9aa3ad;--oni:#ff3b3b;--me:#7cc6f2;--ichou:#f2cf5b;--safe:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans JP",system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;border:0;min-height:44px;border-radius:12px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--me);outline-offset:2px}
+.disp{font-family:"Dela Gothic One","Noto Sans JP",sans-serif;font-weight:400;line-height:1.05}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#map{position:fixed;inset:0;background:#111;z-index:0}
+.leaflet-container{background:#0d0f12;font:inherit}
+.leaflet-control-attribution{background:rgba(0,0,0,.55)!important;color:#888!important;font-size:10px}
+.leaflet-control-attribution a{color:#aaa!important}
+#vig{position:fixed;inset:0;pointer-events:none;z-index:400;box-shadow:inset 0 0 0 0 rgba(255,40,40,0);transition:box-shadow .15s}
+#vig.beat{box-shadow:inset 0 0 90px 30px rgba(255,40,40,var(--vi,.4))}
+.me{width:22px;height:22px;border-radius:50%;background:var(--me);border:3px solid #fff;box-shadow:0 0 0 6px rgba(124,198,242,.25),0 0 18px var(--me)}
+.me.hurt{background:#ff9a9a;box-shadow:0 0 0 6px rgba(255,80,80,.3),0 0 18px var(--oni)}
+.oni{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 40% 35%,#ff7070,#b10f0f 70%);color:#fff;font:15px "Dela Gothic One",sans-serif;box-shadow:0 0 22px 6px rgba(255,40,40,.55);animation:onip 1s ease-in-out infinite alternate}
+.oni.ghost{opacity:.35;animation:none;box-shadow:none;background:#6a1414}
+.oni.frozen{background:radial-gradient(circle,#9fd7ff,#2b5d86);box-shadow:0 0 16px #7cc6f2;animation:none}
+@keyframes onip{to{transform:scale(1.12)}}
+.term{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:#1b1d22;border:2px solid var(--ichou);color:var(--ichou);font:700 12px "Noto Sans JP";box-shadow:0 0 12px rgba(242,207,91,.35)}
+.term.done{background:var(--ichou);color:#1a1400;border-color:#fff}
+.gate{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#300;border:3px solid var(--oni);color:#fff;font:13px "Dela Gothic One",sans-serif}
+.gate.open{background:#fff;color:#b10f0f;border-color:#fff;box-shadow:0 0 26px 8px rgba(255,255,255,.6);animation:onip .8s infinite alternate}
+.msn{width:26px;height:26px;transform:rotate(45deg);border:3px solid #fff;background:var(--ichou);box-shadow:0 0 18px var(--ichou);animation:onip .7s infinite alternate}
+.lbl{background:none;border:0;box-shadow:none;color:#fff;font:700 11px "Noto Sans JP";text-shadow:0 0 4px #000,0 0 4px #000;white-space:nowrap}
+.lbl::before{display:none}
+</style>
+<div id="map" aria-label="地図"></div>
+<div id="vig"></div>
+
+<style>
+#hud{position:fixed;left:0;right:0;top:0;z-index:500;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 8px;display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;background:linear-gradient(#0a0b0ef0,#0a0b0e00);pointer-events:none}
+#hud>*{pointer-events:auto}
+#clock{font-size:34px;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+#stat{justify-self:center;text-align:center;font-size:13px;color:var(--mute);line-height:1.35}
+#stat b{display:block;color:var(--ink);font-size:15px}
+#chips{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:13px;font-weight:700}
+.chip{padding:2px 9px;border-radius:99px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.chip.r{color:var(--oni)}.chip.y{color:var(--ichou)}.chip.b{color:var(--me)}
+#sense{grid-column:1/-1;height:6px;border-radius:9px;background:rgba(255,255,255,.08);overflow:hidden}
+#sense i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff9a3b,var(--oni));transition:width .3s}
+#banner{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 108px);transform:translateX(-50%);z-index:600;max-width:min(92vw,520px);padding:12px 18px;border-radius:14px;background:var(--panel);border:1px solid var(--line);text-align:center;font-weight:700;opacity:0;transition:opacity .25s;pointer-events:none}
+#banner.on{opacity:1}#banner.r{border-color:var(--oni);color:#ffd2d2}#banner.y{border-color:var(--ichou);color:#fff3c8}#banner.b{border-color:var(--me)}
+</style>
+<div id="hud" hidden>
+  <div id="clock" class="disp">20:00</div>
+  <div id="stat"><b id="statT">準備中</b><span id="statS"></span></div>
+  <div id="chips"><span class="chip y" id="cDec">解読 0/3</span><span class="chip r" id="cOni">鬼 2</span><span class="chip b" id="cHp">無傷</span></div>
+  <div id="sense" title="鬼の気配"><i id="senseI"></i></div>
+</div>
+<div id="banner"></div>
+
+<style>
+#dock{position:fixed;left:0;right:0;bottom:0;z-index:500;padding:8px 10px calc(var(--safe) + 10px);display:flex;flex-direction:column;gap:8px;pointer-events:none}
+#dock>*{pointer-events:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.card h3{margin:0 0 2px;font-size:15px}.card p{margin:0;font-size:13px;color:var(--mute)}
+#mcard{border-color:var(--ichou)}#mcard h3{color:var(--ichou)}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.big{font-size:22px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar{height:10px;border-radius:9px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--ichou);transition:width .25s}
+#tune{margin-top:10px;display:none}
+#tune.on{display:block}
+#dial{position:relative;height:30px;border-radius:9px;background:rgba(255,255,255,.08);overflow:hidden}
+#zone{position:absolute;top:0;bottom:0;background:rgba(242,207,91,.45);border-left:2px solid var(--ichou);border-right:2px solid var(--ichou)}
+#needle{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:#fff;box-shadow:0 0 8px #fff}
+#tuneBtn{width:100%;margin-top:8px;background:var(--ichou);color:#1a1400;font-weight:700;font-size:18px;min-height:56px}
+#tools{display:flex;gap:8px;justify-content:flex-end}
+.tb{background:var(--panel);border:1px solid var(--line);padding:0 14px;font-size:14px;font-weight:700}
+.tb.on{border-color:var(--me);color:var(--me)}
+</style>
+<div id="dock" hidden>
+  <div id="tools">
+    <button class="tb" id="bRun" hidden>歩く</button>
+    <button class="tb" id="bSee" hidden>鬼を表示</button>
+    <button class="tb" id="bMe">現在地</button>
+    <button class="tb" id="bQuit">中断</button>
+  </div>
+  <div class="card" id="mcard" hidden>
+    <div class="row"><div><h3 id="mT"></h3><p id="mD"></p></div><div class="big disp" id="mR"></div></div>
+  </div>
+  <div class="card" id="dcard" hidden>
+    <div class="row"><div><h3 id="dT">解読地点</h3><p id="dD"></p></div><div class="big disp" id="dP">0%</div></div>
+    <div class="bar"><i id="dBar"></i></div>
+    <div id="tune"><div id="dial"><div id="zone"></div><div id="needle"></div></div><button id="tuneBtn">調律！</button></div>
+  </div>
+</div>
+
+<style>
+.ov{position:fixed;inset:0;z-index:900;overflow-y:auto;background:radial-gradient(120% 80% at 50% 0%,#2a0d0f 0%,#0a0b0e 60%);padding:calc(env(safe-area-inset-top,0px) + 28px) max(5vw,18px) calc(var(--safe) + 28px)}
+.ov[hidden]{display:none}
+.wrap{max-width:560px;margin:0 auto}
+.ov h1{font-size:clamp(40px,11vw,60px);margin:0 0 6px;text-wrap:balance}
+.ov h1 em{font-style:normal;color:var(--oni)}
+.lead{color:var(--mute);margin:0 0 18px}
+.rules{display:grid;gap:8px;margin:0 0 18px;padding:0;list-style:none}
+.rules li{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line);font-size:14px}
+.rules b{color:var(--ichou)}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:6px 0 14px}
+.seg button{background:rgba(255,255,255,.05);border:1px solid var(--line);font-weight:700}
+.seg button.on{background:var(--ink);color:#111}
+.lab{font-size:13px;color:var(--mute);margin-top:4px}
+details{border:1px solid var(--line);border-radius:12px;padding:4px 12px;margin:0 0 14px;background:rgba(255,255,255,.03)}
+summary{cursor:pointer;padding:10px 0;font-weight:700}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:8px 10px;align-items:center;padding-bottom:12px;font-size:14px}
+.grid input,.grid select{width:100%;font:16px "Noto Sans JP";background:#15171c;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+.grid .w{grid-column:1/-1}
+#go{width:100%;min-height:60px;font-size:20px;background:var(--oni);color:#fff;font-weight:700;margin:4px 0 12px}
+.note{font-size:12px;color:var(--mute);line-height:1.6}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:18px 0}
+.stats div{padding:12px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line)}
+.stats b{display:block;font-size:24px;font-family:"Dela Gothic One",sans-serif;font-weight:400}
+.stats span{font-size:12px;color:var(--mute)}
+</style>
+<div class="ov" id="start">
+  <div class="wrap">
+    <h1 class="disp">本郷・<em>見えない鬼</em></h1>
+    <p class="lead">深夜の本郷キャンパス。AIの鬼があなたを探している。姿は見えない。聞こえるのは心音だけ。</p>
+    <ul class="rules">
+      <li><b>解読</b>：地図上の解読地点に立ち続けると解読が進む。ときどき来る「調律」を外すと、鬼に居場所が伝わる。</li>
+      <li><b>脱出</b>：必要数を解読すると正門・赤門が開く。たどり着けば脱出成功。時間いっぱい逃げ切っても勝ち。</li>
+      <li><b>心音</b>：鬼が近づくと心音が鳴る。鬼の位置は定期的に数秒だけ公開される。</li>
+      <li><b>確保</b>：鬼に追いつかれると負傷、2回目で確保。動かずにいると気配でばれる。</li>
+    </ul>
+    <div class="lab">モード</div>
+    <div class="seg" id="segMode" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button data-v="gps">GPSで遊ぶ</button><button data-v="test">テスト（地図をタップで移動）</button></div>
+    <div class="lab">難易度</div>
+    <div class="seg" id="segDiff"><button data-v="easy">やさしい</button><button data-v="normal">ふつう</button><button data-v="hard">鬼畜</button></div>
+    <details>
+      <summary>詳細設定</summary>
+      <div class="grid" id="opts"></div>
+    </details>
+    <button id="go">はじめる</button>
+    <p class="note" id="startMsg"></p>
+    <p class="note">安全のために：画面を見ながら走らない（重要な情報は音声で読み上げます）。段差・車両・暗がりに注意。附属病院の周辺や建物内には入らない。夜間の入構ルールに従ってください。地点の座標は概算です（±30m程度）。</p>
+  </div>
+</div>
+
+<div class="ov" id="result" hidden>
+  <div class="wrap">
+    <h1 class="disp" id="rT">脱出成功</h1>
+    <p class="lead" id="rS"></p>
+    <div class="stats" id="rStats"></div>
+    <button id="again" style="width:100%;min-height:56px;background:var(--ink);color:#111;font-weight:700">もう一度</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const LM = [
+  {n:'安田講堂',lat:35.71333,lng:139.76194},{n:'総合図書館',lat:35.71170,lng:139.76120},
+  {n:'三四郎池',lat:35.71215,lng:139.76315},{n:'工学部2号館',lat:35.71420,lng:139.76140},
+  {n:'法文2号館',lat:35.71245,lng:139.76070},{n:'御殿下記念館',lat:35.71195,lng:139.76440},
+  {n:'理学部1号館',lat:35.71480,lng:139.76300},{n:'医学部本館',lat:35.71060,lng:139.76270}
+];
+const GATES = [{n:'正門',lat:35.71298,lng:139.75962},{n:'赤門',lat:35.70985,lng:139.76055}];
+const CENTER = {lat:35.71225,lng:139.76160};
+const TUNE = 2.4, ZONE = .2;
+const PRESET = {
+  easy:  {oni:1,chase:2.0,detect:30,revealEvery:120,report:240,hp:3},
+  normal:{oni:2,chase:2.5,detect:40,revealEvery:180,report:150,hp:2},
+  hard:  {oni:3,chase:3.1,detect:55,revealEvery:240,report:100,hp:2}
+};
+const DEF = {mode:'gps',diff:'normal',dur:20,oni:2,patrol:1.2,chase:2.5,detect:40,capture:10,heart:45,revealEvery:180,revealFor:12,report:150,missionEvery:210,release:60,terms:5,need:3,decode:60,hp:2,radius:380,centerHere:false,voice:true,sound:true};
+const OPTS = [
+  ['dur','制限時間（分）',5,90,1],['oni','鬼の数',1,6,1],['patrol','鬼の巡回速度（m/秒）',0.5,3,0.1],['chase','鬼の追跡速度（m/秒）',1,5,0.1],
+  ['detect','鬼の探知距離（m）',10,120,5],['capture','確保距離（m）',5,30,1],['heart','心音が鳴る距離（m）',15,120,5],
+  ['revealEvery','鬼の位置公開の間隔（秒）',30,600,10],['revealFor','公開時間（秒）',3,60,1],['report','通報の間隔（秒、0で無し）',0,900,10],
+  ['missionEvery','ミッションの間隔（秒）',60,900,10],['release','鬼が放たれるまで（秒）',0,300,10],
+  ['terms','解読地点の数',1,8,1],['need','脱出に必要な解読数',1,8,1],['decode','1地点の解読時間（秒）',10,300,5],['hp','体力（何回で確保）',1,5,1],['radius','エリア半径（m）',100,1500,10]
+];
+let S = Object.assign({}, DEF);
+try { Object.assign(S, JSON.parse(localStorage.getItem('hongoOni') || '{}')); } catch(e) {}
+const save = () => { try { localStorage.setItem('hongoOni', JSON.stringify(S)); } catch(e) {} };
+
+/* ---------- start screen ---------- */
+function drawOpts(){
+  $('opts').innerHTML = OPTS.map(([k,l,mn,mx,st]) => `<label for="o_${k}">${l}</label><input id="o_${k}" type="number" inputmode="decimal" min="${mn}" max="${mx}" step="${st}" value="${S[k]}">`).join('')
+    + `<label class="w"><input type="checkbox" id="o_centerHere" ${S.centerHere?'checked':''} style="width:auto"> エリアの中心を現在地にする（キャンパス以外で試すとき）</label>`
+    + `<label class="w"><input type="checkbox" id="o_voice" ${S.voice?'checked':''} style="width:auto"> 音声で読み上げる</label>`
+    + `<label class="w"><input type="checkbox" id="o_sound" ${S.sound?'checked':''} style="width:auto"> 心音・効果音</label>`;
+  OPTS.forEach(([k,,mn,mx]) => $('o_'+k).onchange = e => { const v = +e.target.value; if (!isNaN(v)) S[k] = Math.min(mx, Math.max(mn, v)); e.target.value = S[k]; save(); });
+  ['centerHere','voice','sound'].forEach(k => $('o_'+k).onchange = e => { S[k] = e.target.checked; save(); });
+}
+function seg(id, key, fn){
+  const el = $(id);
+  const paint = () => el.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === S[key]));
+  el.onclick = e => { const b = e.target.closest('button'); if (!b) return; S[key] = b.dataset.v; if (fn) fn(b.dataset.v); save(); paint(); };
+  paint();
+}
+seg('segMode','mode');
+seg('segDiff','diff', v => { Object.assign(S, PRESET[v]); drawOpts(); });
+drawOpts();
+if (!navigator.geolocation) { S.mode = 'test'; seg('segMode','mode'); }
+
+/* ---------- geometry (meters around area center) ---------- */
+let O = CENTER, KX = 111320*Math.cos(O.lat*Math.PI/180), KY = 110574;
+const setOrigin = ll => { O = ll; KX = 111320*Math.cos(O.lat*Math.PI/180); };
+const xy = (lat,lng) => ({x:(lng-O.lng)*KX, y:(lat-O.lat)*KY});
+const ll = p => [O.lat + p.y/KY, O.lng + p.x/KX];
+const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+const rnd = (a,b) => a + Math.random()*(b-a);
+const inArea = p => Math.hypot(p.x,p.y) <= S.radius;
+const clampA = p => { const r = Math.hypot(p.x,p.y), R = S.radius*0.97; return r > R ? {x:p.x*R/r, y:p.y*R/r} : p; };
+const randIn = (R=S.radius*0.92) => { const r = R*Math.sqrt(Math.random()), a = rnd(0,2*Math.PI); return {x:r*Math.cos(a), y:r*Math.sin(a)}; };
+const dirName = (from,to) => { const a = Math.atan2(to.x-from.x, to.y-from.y)*180/Math.PI; return ['北','北東','東','南東','南','南西','西','北西'][Math.round(((a+360)%360)/45)%8]; };
+const fmt = s => { s = Math.max(0, Math.ceil(s)); return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); };
+
+/* ---------- map ---------- */
+const map = L.map('map', {zoomControl:false}).setView([CENTER.lat, CENTER.lng], 17);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {maxZoom:20, subdomains:'abcd', attribution:'&copy; OpenStreetMap contributors &copy; CARTO'}).addTo(map);
+const icon = (cls, txt='', s=30) => L.divIcon({className:'', html:`<div class="${cls}">${txt}</div>`, iconSize:[s,s], iconAnchor:[s/2,s/2]});
+let layer = L.layerGroup().addTo(map), meM, accC, areaC, follow = true;
+map.on('dragstart', () => follow = false);
+
+/* ---------- audio & voice ---------- */
+let AC = null;
+function tone(f, dur, type='sine', vol=0.3, when=0){
+  if (!AC || !S.sound) return;
+  const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t+0.015); g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  o.connect(g).connect(AC.destination); o.start(t); o.stop(t+dur+0.05);
+}
+const thump = v => { tone(55, .18, 'sine', .5*v+.15); tone(48, .2, 'sine', .4*v+.1, .17); };
+const chime = () => [660,880,1320].forEach((f,i) => tone(f,.18,'triangle',.25,i*.12));
+const alarm = () => [0,.25,.5].forEach(w => { tone(880,.2,'square',.12,w); tone(620,.2,'square',.12,w+.12); });
+const buzz = () => tone(90,.6,'sawtooth',.3);
+function say(t){
+  if (!S.voice || !window.speechSynthesis) return;
+  try { const u = new SpeechSynthesisUtterance(t); u.lang = 'ja-JP'; u.rate = 1.15; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch(e) {}
+}
+const vib = p => { try { navigator.vibrate && navigator.vibrate(p); } catch(e) {} };
+let bannerT = 0;
+function announce(text, cls='b', voice=true){
+  const b = $('banner'); b.textContent = text; b.className = 'on ' + cls; clearTimeout(bannerT);
+  bannerT = setTimeout(() => b.className = '', 4200);
+  if (voice) say(text);
+}
+
+/* ---------- game ---------- */
+let G = null, timer = 0, geoId = null, wake = null, keys = {};
+function newOni(minD){
+  let best = null, bd = -1;
+  for (let i = 0; i < 40; i++) { const p = randIn(); const d = G ? dist(p, G.P) : 999; if (d >= minD) { best = p; break; } if (d > bd) { bd = d; best = p; } }
+  return {x:best.x, y:best.y, st:'patrol', tg:null, seen:null, stunUntil:0, searchUntil:0, sc:null, m:null};
+}
+function pickSpots(){
+  const lm = LM.map(l => Object.assign({}, l, xy(l.lat,l.lng))).filter(inArea).sort(() => Math.random()-.5);
+  while (lm.length < S.terms) { const p = randIn(S.radius*0.85); lm.push({n:'地点'+(lm.length+1), x:p.x, y:p.y}); }
+  let gates = GATES.map(g => Object.assign({}, g, xy(g.lat,g.lng))).filter(inArea);
+  if (gates.length < 2) gates = [0,1].map(i => { const a = rnd(0,6.28) + i*Math.PI, r = S.radius*0.9; return {n:i?'北の出口':'南の出口', x:r*Math.sin(a), y:r*Math.cos(a)}; });
+  return {terms: lm.slice(0, S.terms).map(t => ({n:t.n, x:t.x, y:t.y, prog:0, done:false})), gates};
+}
+function start(){
+  S.need = Math.min(S.need, S.terms); save();
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); AC.resume(); } catch(e) { AC = null; }
+  say(''); // iOS: unlock speech within the tap
+  const begin = here => {
+    setOrigin(here && S.centerHere ? here : CENTER);
+    G = {t:0, P:{x:0,y:0,vx:0,vy:0,acc:0}, fix:null, hp:S.hp, oni:[], intel:null, decoded:0, gatesOpen:false,
+      nextReveal:S.release + S.revealEvery, revealUntil:-1, scanUntil:-1, freezeUntil:-1, ghosts:[],
+      nextMission:S.release + 90, mission:null, nextReport:S.report ? S.release + S.report : Infinity,
+      still:{x:0,y:0,t:0}, outSince:null, capTicks:0, minD:Infinity, run:0, missionsOk:0, tune:null, nextTune:0, lastBeat:0, dest:null, fast:false, see:false, released:false, over:false};
+    if (here) { const p = xy(here.lat, here.lng); Object.assign(G.P, p); }
+    else { const p = randIn(S.radius*0.3); Object.assign(G.P, p); }
+    G.still = {x:G.P.x, y:G.P.y, t:0};
+    Object.assign(G, pickSpots());
+    for (let i = 0; i < S.oni; i++) G.oni.push(newOni(150));
+    buildLayers();
+    $('start').hidden = true; $('result').hidden = true; $('hud').hidden = false; $('dock').hidden = false;
+    $('bRun').hidden = $('bSee').hidden = S.mode !== 'test';
+    follow = true; map.setView(ll(G.P), 18);
+    announce(S.release ? `鬼が放たれるまで${S.release}秒。解読地点へ向かえ` : '鬼が放たれた', 'b');
+    if (S.release === 0) G.released = true;
+    try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w => wake = w).catch(() => {}); } catch(e) {}
+    let last = performance.now();
+    clearInterval(timer);
+    timer = setInterval(() => { const now = performance.now(); let dt = (now-last)/1000; last = now; dt = Math.min(dt, 90); while (dt > 0 && G && !G.over) { const h = Math.min(dt, .2); step(h); dt -= h; } if (G) render(); }, 200);
+  };
+  if (S.mode === 'gps') {
+    $('startMsg').textContent = '位置情報を取得しています…';
+    navigator.geolocation.getCurrentPosition(pos => {
+      $('startMsg').textContent = '';
+      const here = {lat:pos.coords.latitude, lng:pos.coords.longitude};
+      begin(here);
+      if (!S.centerHere && !inArea(G.P)) announce('エリアの外にいます。円の中へ移動してください', 'r');
+      geoId = navigator.geolocation.watchPosition(onFix, () => announce('位置情報が取れません', 'r', false), {enableHighAccuracy:true, maximumAge:1000, timeout:15000});
+    }, err => { $('startMsg').textContent = '位置情報を取得できませんでした（' + err.message + '）。ブラウザの位置情報の許可を確認するか、テストモードで遊んでください。'; }, {enableHighAccuracy:true, timeout:15000});
+  } else begin(null);
+}
+function onFix(pos){
+  if (!G || G.over) return;
+  const c = pos.coords, p = xy(c.latitude, c.longitude), now = pos.timestamp/1000;
+  G.P.acc = c.accuracy;
+  if (c.accuracy > 60) return;
+  const a = Math.min(1, Math.max(.3, 12/c.accuracy));
+  const nx = G.P.x + a*(p.x-G.P.x), ny = G.P.y + a*(p.y-G.P.y);
+  if (G.fix) {
+    const dt = now - G.fix.t;
+    if (dt > .4) {
+      let vx = (nx-G.fix.x)/dt, vy = (ny-G.fix.y)/dt; const sp = Math.hypot(vx,vy);
+      if (sp > 8) { vx *= 8/sp; vy *= 8/sp; }
+      G.P.vx = .6*vx + .4*G.P.vx; G.P.vy = .6*vy + .4*G.P.vy;
+      const seg = Math.hypot(nx-G.fix.x, ny-G.fix.y); if (seg > 2) G.run += seg;
+      G.fix = {x:nx, y:ny, t:now};
+    }
+  } else G.fix = {x:nx, y:ny, t:now};
+  G.P.x = nx; G.P.y = ny;
+}
+function intel(p, n, noise=12){
+  const act = G.oni.filter(o => o.st !== 'chase').sort((a,b) => dist(a,p) - dist(b,p)).slice(0, n);
+  act.forEach((o,i) => { o.st = 'investigate'; o.tg = clampA({x:p.x + rnd(-noise,noise) + (i ? rnd(-25,25) : 0), y:p.y + rnd(-noise,noise) + (i ? rnd(-25,25) : 0)}); });
+}
+function step(dt){
+  const P = G.P; G.t += dt; const t = G.t;
+  if (S.mode === 'test') {
+    const sp = G.fast ? 3.2 : 1.4; let dx = 0, dy = 0;
+    if (keys.ArrowUp || keys.w) dy++; if (keys.ArrowDown || keys.s) dy--; if (keys.ArrowLeft || keys.a) dx--; if (keys.ArrowRight || keys.d) dx++;
+    if (dx || dy) { G.dest = null; const m = Math.hypot(dx,dy); dx /= m; dy /= m; }
+    else if (G.dest) { const d = dist(P, G.dest); if (d < 1) G.dest = null; else { dx = (G.dest.x-P.x)/d; dy = (G.dest.y-P.y)/d; } }
+    P.vx = dx*sp; P.vy = dy*sp; P.x += P.vx*dt; P.y += P.vy*dt; G.run += Math.hypot(P.vx,P.vy)*dt;
+  }
+  if (t >= S.dur*60) return end(true, 'time');
+  if (!G.released && t >= S.release) { G.released = true; announce('鬼が放たれた', 'r'); alarm(); vib([200,100,200]); }
+  // area rule
+  if (!inArea(P)) { if (G.outSince === null) { G.outSince = t; announce('エリア外。30秒以内に戻れ', 'r'); } else if (t - G.outSince > 30) return end(false, 'out'); }
+  else G.outSince = null;
+  // stillness
+  if (dist(P, G.still) > 12 || G.at) G.still = {x:P.x, y:P.y, t};
+  else if (G.released && t - G.still.t > 50) { G.still.t = t; intel(P, 1, 15); announce('動かずにいたため、気配で居場所がばれた', 'r'); }
+  // report
+  if (G.released && t >= G.nextReport) { G.nextReport += S.report; intel(P, Math.ceil(G.oni.length/2), 20); announce('通報。鬼があなたのおおよその位置をつかんだ', 'r'); buzz(); }
+  // reveal
+  if (G.released && t >= G.nextReveal) { G.nextReveal += S.revealEvery; G.revealUntil = t + S.revealFor; announce('鬼の位置を公開', 'r'); alarm(); vib([100,60,100]); }
+  if (G.revealUntil > 0 && t >= G.revealUntil) { G.ghosts = G.oni.map(o => ({x:o.x, y:o.y, t})); G.revealUntil = -1; }
+  // oni AI
+  const frozen = t < G.freezeUntil, boost = G.gatesOpen ? 1.15 : 1;
+  let near = Infinity;
+  for (const o of G.oni) {
+    if (!G.released || frozen || t < o.stunUntil) { near = Math.min(near, frozen ? Infinity : dist(o,P)); continue; }
+    const d = dist(o, P); near = Math.min(near, d);
+    if (d < S.detect && o.st !== 'chase') {
+      o.st = 'chase'; G.oni.forEach(q => { if (q !== o && q.st !== 'chase' && dist(q,P) < 250) { q.st = 'flank'; q.flank = rnd(0,1) < .5 ? 1 : -1; q.until = t + 40; } });
+    }
+    let tg = null, sp = S.patrol;
+    if (o.st === 'chase') {
+      o.seen = {x:P.x, y:P.y};
+      if (d > S.detect*1.8) { o.st = 'investigate'; o.tg = {x:P.x, y:P.y}; }
+      else { const lead = Math.min(3, d/S.chase); tg = {x:P.x + P.vx*lead, y:P.y + P.vy*lead}; sp = S.chase*boost; }
+    }
+    if (o.st === 'flank') {
+      const hx = P.x - o.x, hy = P.y - o.y, h = Math.hypot(hx,hy) || 1;
+      tg = d < 30 ? {x:P.x, y:P.y} : {x:P.x - hy/h*30*o.flank + P.vx*3, y:P.y + hx/h*30*o.flank + P.vy*3};
+      sp = (S.patrol + S.chase)/2*boost; if (t > o.until) o.st = 'search', o.searchUntil = t + 25, o.sc = {x:o.x, y:o.y};
+    }
+    if (o.st === 'investigate') { tg = o.tg; sp = (S.patrol + S.chase)/2*boost; if (dist(o, o.tg) < 6) { o.st = 'search'; o.searchUntil = t + 25; o.sc = {x:o.x, y:o.y}; o.m = null; } }
+    if (o.st === 'search') {
+      if (!o.m || dist(o, o.m) < 4) o.m = clampA({x:o.sc.x + rnd(-40,40), y:o.sc.y + rnd(-40,40)});
+      tg = o.m; if (t > o.searchUntil) { o.st = 'patrol'; o.m = null; }
+    }
+    if (o.st === 'patrol') {
+      if (!o.m || dist(o, o.m) < 5) o.m = Math.random() < .35 ? clampA({x:P.x + rnd(-90,90), y:P.y + rnd(-90,90)}) : randIn();
+      tg = o.m;
+    }
+    if (tg) { const dd = dist(o, tg); if (dd > .1) { const k = Math.min(dd, sp*dt)/dd; o.x += (tg.x-o.x)*k; o.y += (tg.y-o.y)*k; } const c = clampA(o); o.x = c.x; o.y = c.y; }
+  }
+  G.near = near; if (near < G.minD) G.minD = near;
+  // capture
+  const hit = G.released && !frozen && G.oni.find(o => t >= o.stunUntil && dist(o,P) < S.capture);
+  if (hit) { if (++G.capTicks >= 3) { G.capTicks = 0; G.hp--; hit.stunUntil = t + 10; hit.st = 'search'; hit.searchUntil = t + 30; hit.sc = {x:hit.x, y:hit.y};
+      if (G.hp <= 0) return end(false, 'caught');
+      announce(`攻撃を受けた！残り体力${G.hp}。鬼は10秒動けない。逃げろ`, 'r'); buzz(); vib([400,100,400]); } }
+  else G.capTicks = 0;
+  // heartbeat
+  if (G.released && near < S.heart && t - G.lastBeat > 0.35 + 1.0*(near/S.heart)) {
+    G.lastBeat = t; const v = 1 - near/S.heart; thump(v);
+    const vg = $('vig'); vg.style.setProperty('--vi', (.18 + .55*v).toFixed(2)); vg.classList.add('beat'); setTimeout(() => vg.classList.remove('beat'), 160);
+    if (v > .6) vib(60);
+  }
+  // decoding
+  const term = G.terms.find(x => !x.done && dist(x,P) < 18);
+  G.at = term || null;
+  if (term && !G.gatesOpen) {
+    term.prog = Math.min(100, term.prog + 100*dt/S.decode);
+    if (!G.tune && t >= G.nextTune) { if (G.nextTune === 0 || G.tuneFor !== term) { G.nextTune = t + rnd(6,12); G.tuneFor = term; } else { G.tune = {t0:t, z:rnd(.25,.68)}; tone(1500,.08,'square',.2); vib(80); } }
+    if (term.prog >= 100) {
+      term.done = true; G.decoded++; G.tune = null; chime();
+      if (G.decoded >= S.need) { G.gatesOpen = true; G.mission = null; announce(`脱出口が開いた！${G.gates.map(g => g.n).join('か')}へ走れ`, 'y'); alarm(); }
+      else announce(`${term.n}の解読完了。残り${S.need - G.decoded}か所`, 'y');
+    }
+  } else { G.nextTune = 0; }
+  if (G.tune) { const ph = (t - G.tune.t0)/TUNE; if (ph > 1.25 || !term) tuneFail('時間切れ'); }
+  // gates
+  if (G.gatesOpen && G.gates.some(g => dist(g,P) < 20)) return end(true, 'escape');
+  // missions
+  if (G.released && !G.mission && !G.gatesOpen && t >= G.nextMission) makeMission();
+  const M = G.mission;
+  if (M) {
+    if (dist(M,P) < 20) {
+      G.missionsOk++; G.mission = null; G.nextMission = t + S.missionEvery; chime();
+      if (M.type === 'seal') { G.freezeUntil = t + 45; announce('封印成功。鬼は45秒間動けない', 'y'); }
+      else if (M.type === 'scan') { G.scanUntil = t + 45; announce('透視成功。45秒間、鬼の位置が見える', 'y'); }
+      else announce('阻止成功。鬼の増援を防いだ', 'y');
+    } else if (t > M.end) {
+      G.mission = null; G.nextMission = t + S.missionEvery;
+      if (M.type === 'block') { G.oni.push(newOni(120)); intel(P, 1, 25); announce('ミッション失敗。鬼が1体増えた', 'r'); alarm(); }
+      else announce('ミッション終了', 'b');
+    }
+  }
+}
+function makeMission(){
+  const P = G.P, cand = LM.map(l => Object.assign({}, l, xy(l.lat,l.lng))).filter(l => inArea(l) && dist(l,P) > 70);
+  const tgt = cand.length ? cand[Math.floor(Math.random()*cand.length)] : (() => { let p = randIn(), i = 0; while (dist(p,P) < 70 && i++ < 60) p = randIn(); return Object.assign(p, {n:'目標地点'}); })();
+  const r = Math.random(), type = r < .45 ? 'block' : r < .75 ? 'seal' : 'scan';
+  const lim = Math.max(90, Math.ceil((dist(tgt,P)/1.5 + 45)/10)*10);
+  G.mission = {type, x:tgt.x, y:tgt.y, n:tgt.n, end:G.t + lim};
+  const txt = {block:`${Math.round(lim/60*10)/10}分以内に${tgt.n}へ行け。失敗すると鬼が増える`, seal:`${tgt.n}に行けば鬼を封印できる`, scan:`${tgt.n}に行けば鬼の位置を透視できる`}[type];
+  announce('ミッション発令。' + txt, 'y'); chime(); vib([80,60,80,60,80]);
+  buildMission();
+}
+function tuneFail(why){
+  const term = G.tuneFor; G.tune = null; G.nextTune = G.t + rnd(6,12);
+  if (term) { term.prog = Math.max(0, term.prog - 8); intel(term, 1, 8); }
+  announce(`調律失敗（${why}）。鬼に気づかれた`, 'r'); buzz(); vib(300);
+}
+$('tuneBtn').onclick = () => {
+  if (!G || !G.tune) return;
+  const ph = (G.t - G.tune.t0)/TUNE;
+  if (ph >= G.tune.z && ph <= G.tune.z + ZONE) { G.tune = null; G.nextTune = G.t + rnd(7,14); if (G.tuneFor) G.tuneFor.prog = Math.min(100, G.tuneFor.prog + 4); tone(1800,.1,'triangle',.25); }
+  else tuneFail('ずれた');
+};
+
+/* ---------- drawing ---------- */
+let oniM = [], ghostM = [], termM = [], gateM = [], misM = null, misC = null, misL = null;
+function buildLayers(){
+  layer.clearLayers(); oniM = []; ghostM = [];
+  areaC = L.circle(ll({x:0,y:0}), {radius:S.radius, color:'#7cc6f2', weight:1.5, dashArray:'4 8', fill:false, interactive:false}).addTo(layer);
+  termM = G.terms.map(x => L.marker(ll(x), {icon:icon('term','0'), interactive:false}).bindTooltip(x.n, {permanent:true, direction:'bottom', offset:[0,14], className:'lbl'}).addTo(layer));
+  gateM = G.gates.map(g => L.marker(ll(g), {icon:icon('gate','門',36), interactive:false}).bindTooltip(g.n, {permanent:true, direction:'bottom', offset:[0,16], className:'lbl'}).addTo(layer));
+  accC = L.circle(ll(G.P), {radius:1, color:'#7cc6f2', weight:1, fillOpacity:.08, interactive:false}).addTo(layer);
+  meM = L.marker(ll(G.P), {icon:icon('me','',22), interactive:false, zIndexOffset:1000}).addTo(layer);
+  misM = misC = misL = null;
+}
+function buildMission(){
+  [misM, misC, misL].forEach(m => m && layer.removeLayer(m)); misM = misC = misL = null;
+  const M = G.mission; if (!M) return;
+  misC = L.circle(ll(M), {radius:20, color:'#f2cf5b', weight:2, fillOpacity:.12, interactive:false}).addTo(layer);
+  misM = L.marker(ll(M), {icon:icon('msn','',26), interactive:false}).bindTooltip(M.n, {permanent:true, direction:'top', offset:[0,-16], className:'lbl'}).addTo(layer);
+  misL = L.polyline([ll(G.P), ll(M)], {color:'#f2cf5b', weight:2, dashArray:'2 8', interactive:false}).addTo(layer);
+}
+let renderedHp = -1;
+function render(){
+  const P = G.P, t = G.t;
+  meM.setLatLng(ll(P)); accC.setLatLng(ll(P)).setRadius(S.mode === 'gps' ? Math.max(3, P.acc || 0) : 0);
+  if (renderedHp !== G.hp) { renderedHp = G.hp; meM.setIcon(icon('me' + (G.hp < S.hp ? ' hurt' : ''), '', 22)); }
+  if (follow) map.panTo(ll(P), {animate:false});
+  // oni
+  const show = t < G.revealUntil || t < G.scanUntil || (S.mode === 'test' && G.see);
+  while (oniM.length < G.oni.length) oniM.push(L.marker(ll(G.oni[oniM.length]), {icon:icon('oni','鬼',34), interactive:false, zIndexOffset:900}));
+  const fz = t < G.freezeUntil;
+  G.oni.forEach((o,i) => { const m = oniM[i]; if (show && G.released) { m.setLatLng(ll(o)); if (!layer.hasLayer(m)) m.addTo(layer); const c = 'oni' + (fz ? ' frozen' : ''); if (m._c !== c) { m._c = c; m.setIcon(icon(c,'鬼',34)); } } else if (layer.hasLayer(m)) layer.removeLayer(m); });
+  ghostM.forEach(m => layer.removeLayer(m)); ghostM = [];
+  if (!show) G.ghosts.filter(g => t - g.t < 30).forEach(g => ghostM.push(L.marker(ll(g), {icon:icon('oni ghost','鬼',34), interactive:false}).addTo(layer)));
+  // terminals & gates
+  G.terms.forEach((x,i) => { const c = 'term' + (x.done ? ' done' : ''), tx = x.done ? '済' : Math.floor(x.prog) + ''; const k = c + tx; if (termM[i]._k !== k) { termM[i]._k = k; termM[i].setIcon(icon(c, tx)); } });
+  gateM.forEach(m => { const c = G.gatesOpen ? 'gate open' : 'gate'; if (m._c !== c) { m._c = c; m.setIcon(icon(c,'門',36)); } });
+  if (misL && G.mission) misL.setLatLngs([ll(P), ll(G.mission)]);
+  if (!G.mission && misM) buildMission();
+  // HUD
+  const rem = S.dur*60 - t; $('clock').textContent = fmt(rem);
+  let st, ss = '';
+  if (!G.released) { st = '鬼の解放まで'; ss = fmt(S.release - t); }
+  else if (fz) { st = '鬼を封印中'; ss = fmt(G.freezeUntil - t); }
+  else if (t < G.revealUntil || t < G.scanUntil) { st = '鬼の位置を公開中'; ss = fmt(Math.max(G.revealUntil, G.scanUntil) - t); }
+  else if (G.outSince !== null) { st = 'エリア外'; ss = '戻るまで ' + fmt(30 - (t - G.outSince)); }
+  else { st = G.gatesOpen ? '脱出口へ走れ' : '潜伏中'; ss = '次の公開 ' + fmt(G.nextReveal - t); }
+  $('statT').textContent = st; $('statS').textContent = ss;
+  $('cDec').textContent = `解読 ${G.decoded}/${S.need}`; $('cOni').textContent = `鬼 ${G.oni.length}`;
+  $('cHp').textContent = G.hp >= S.hp ? '無傷' : `負傷 ${G.hp}/${S.hp}`;
+  const sense = G.released && G.near < S.heart*1.6 ? Math.round(100*(1 - G.near/(S.heart*1.6))) : 0;
+  $('senseI').style.width = sense + '%';
+  // mission card
+  const M = G.mission;
+  $('mcard').hidden = !M && !G.gatesOpen;
+  if (M) { $('mT').textContent = {block:'阻止ミッション', seal:'封印ミッション', scan:'透視ミッション'}[M.type]; $('mD').textContent = `${M.n}　${dirName(P,M)}へ ${Math.round(dist(P,M))}m`; $('mR').textContent = fmt(M.end - t); }
+  else if (G.gatesOpen) { const g = G.gates.slice().sort((a,b) => dist(a,P) - dist(b,P))[0]; $('mT').textContent = '脱出'; $('mD').textContent = `${g.n}　${dirName(P,g)}へ ${Math.round(dist(P,g))}m`; $('mR').textContent = ''; }
+  // decode card
+  const at = G.at, nt = G.terms.filter(x => !x.done).sort((a,b) => dist(a,P) - dist(b,P))[0];
+  $('dcard').hidden = G.gatesOpen || (!at && !nt);
+  if (at) { $('dT').textContent = at.n + ' を解読中'; $('dD').textContent = '動かずに待つ。調律が来たら黄色の中で押す'; $('dP').textContent = Math.floor(at.prog) + '%'; $('dBar').style.width = at.prog + '%'; }
+  else if (nt) { $('dT').textContent = '最寄りの解読地点'; $('dD').textContent = `${nt.n}　${dirName(P,nt)}へ ${Math.round(dist(P,nt))}m`; $('dP').textContent = Math.floor(nt.prog) + '%'; $('dBar').style.width = nt.prog + '%'; }
+  $('tune').classList.toggle('on', !!G.tune);
+  if (G.tune) { const ph = Math.min(1, (t - G.tune.t0)/TUNE); $('needle').style.left = (ph*100) + '%'; $('zone').style.left = (G.tune.z*100) + '%'; $('zone').style.width = (ZONE*100) + '%'; }
+}
+function end(win, why){
+  G.over = true; clearInterval(timer);
+  if (geoId !== null) { navigator.geolocation.clearWatch(geoId); geoId = null; }
+  try { wake && wake.release(); } catch(e) {} wake = null;
+  const T = {escape:['脱出成功', `${S.need}か所を解読し、脱出口から逃げ切った。`], time:['逃げ切り', '夜明けまで逃げ切った。'], caught:['確保', '鬼に捕まった。'], out:['失格', 'エリアの外に出たまま戻らなかった。'], quit:['中断', 'ゲームを中断した。']}[why];
+  $('rT').textContent = T[0]; $('rT').style.color = win ? 'var(--ichou)' : 'var(--oni)'; $('rS').textContent = T[1];
+  const st = [[fmt(G.t), '逃走時間'], [`${G.decoded}/${S.need}`, '解読'], [G.missionsOk + '回', 'ミッション成功'], [isFinite(G.minD) ? Math.round(G.minD) + 'm' : '—', '鬼との最接近'], [Math.round(G.run) + 'm', '移動距離'], [G.oni.length + '体', '最終的な鬼の数']];
+  $('rStats').innerHTML = st.map(([v,l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
+  $('result').hidden = false; $('hud').hidden = true; $('dock').hidden = true;
+  say(T[0] + '。' + T[1]); if (win) chime(); else buzz();
+}
+
+/* ---------- inputs ---------- */
+$('go').onclick = start;
+$('again').onclick = () => { $('result').hidden = true; $('start').hidden = false; };
+$('bQuit').onclick = () => { if (G && !G.over) { if ($('bQuit').dataset.armed) end(false, 'quit'); else { $('bQuit').dataset.armed = 1; $('bQuit').textContent = 'もう一度で中断'; setTimeout(() => { delete $('bQuit').dataset.armed; $('bQuit').textContent = '中断'; }, 2500); } } };
+$('bMe').onclick = () => { follow = true; if (G) map.setView(ll(G.P), Math.max(map.getZoom(), 18)); };
+$('bRun').onclick = () => { G.fast = !G.fast; $('bRun').textContent = G.fast ? '走る' : '歩く'; $('bRun').classList.toggle('on', G.fast); };
+$('bSee').onclick = () => { G.see = !G.see; $('bSee').classList.toggle('on', G.see); };
+map.on('click', e => { if (G && !G.over && S.mode === 'test') G.dest = xy(e.latlng.lat, e.latlng.lng); });
+addEventListener('keydown', e => { keys[e.key] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); if (e.key === ' ' && G && G.tune) $('tuneBtn').click(); });
+addEventListener('keyup', e => { keys[e.key] = false; });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && G && !G.over && navigator.wakeLock) navigator.wakeLock.request('screen').then(w => wake = w).catch(() => {}); });
+}
+</script>
+</body>
+</html>
